@@ -1,60 +1,65 @@
-export function setTokens(accessToken, refreshToken) {
-    localStorage.setItem('access_token', accessToken);
-    localStorage.setItem('refresh_token', refreshToken);
-}
-
+// Conservamos funciones vacías o limpiadoras por si algún otro archivo las importa,
+// sin guardar tokens en localStorage.
+export function setTokens() {}
 export function getAccessToken() {
-    return localStorage.getItem('access_token');
+    return null;
 }
-
 export function getRefreshToken() {
-    return localStorage.getItem('refresh_token');
+    return null;
 }
-
 export function clearTokens() {
     localStorage.removeItem('access_token');
     localStorage.removeItem('refresh_token');
 }
 
-// Wrapper alrededor de fetch() para manejar autenticación y refresco automático
-export async function authFetch(url, options = {}) {
-    options.headers = options.headers || {};
-    
-    let accessToken = getAccessToken();
-    if (accessToken) {
-        options.headers['Authorization'] = `Bearer ${accessToken}`;
+let isRefreshing = false;
+let refreshPromise = null;
+
+async function refrescarSesion() {
+    if (isRefreshing && refreshPromise) {
+        return refreshPromise;
     }
 
-    let response = await fetch(url, options);
-
-    // Si devuelve 401 (token expirado), intentamos hacer refresh silencioso
-    if (response.status === 401) {
-        const refreshToken = getRefreshToken();
-        if (!refreshToken) {
-            clearTokens();
-            window.location.href = '/login.html';
-            return response;
-        }
-
-        // Solicitar renovar tokens
-        const refreshResponse = await fetch('/refresh', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ refresh_token: refreshToken })
+    isRefreshing = true;
+    refreshPromise = fetch('/api/refresh', {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers: { 'Content-Type': 'application/json' }
+    })
+        .then(res => res.ok)
+        .catch(() => false)
+        .finally(() => {
+            isRefreshing = false;
+            refreshPromise = null;
         });
 
-        if (refreshResponse.ok) {
-            const refreshData = await refreshResponse.json();
-            // Guardar los nuevos tokens
-            setTokens(refreshData.data.access_token, refreshData.data.refresh_token);
+    return refreshPromise;
+}
 
-            // Reintentar la petición original con el nuevo token
-            options.headers['Authorization'] = `Bearer ${refreshData.data.access_token}`;
-            response = await fetch(url, options);
+// Wrapper alrededor de fetch() para manejar autenticación con cookies y refresco automático
+export async function authFetch(url, options = {}) {
+    const fetchOptions = {
+        ...options,
+        credentials: options.credentials || 'same-origin',
+        headers: {
+            ...(options.headers || {})
+        }
+    };
+
+    let response = await fetch(url, fetchOptions);
+
+    // Evitar intentar refrescar si la petición ya es /api/refresh o /api/logout
+    const esRutaAuth = url.startsWith('/api/refresh') || url.startsWith('/api/logout');
+
+    if (response.status === 401 && !esRutaAuth) {
+        const renovado = await refrescarSesion();
+
+        if (renovado) {
+            // El backend actualizó la cookie access_token; reintentamos la petición original
+            response = await fetch(url, fetchOptions);
         } else {
-            // Si el refresh token también expiró o falló, redirigir al login
             clearTokens();
-            window.location.href = '/login.html';
+            window.location.href = '/login';
         }
     }
 

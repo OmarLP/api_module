@@ -1,44 +1,34 @@
-import { setTokens, getRefreshToken, clearTokens, authFetch } from './api.js';
-// dashboar INICIO
+import { clearTokens, authFetch } from './api.js';
 
-// --- VALIDACIÓN DE ACCESO AL DASHBOARD ---
-// Verificamos si estamos en la página del dashboard
-if (window.location.pathname === '/dashboard') {
-    const accessToken = localStorage.getItem('access_token'); // o sessionStorage según donde los guardes
+const publicPaths = ['/login', '/register', '/reset-password', '/update-password'];
 
-    // Si no hay token, fuera del dashboard inmediatamente
-    if (!accessToken) {
-        window.location.href = '/login';
-    } else {
-        // Si hay token, cargamos los datos del usuario para el topbar
-        cargarDatosPerfil(accessToken);
-    }
+function esRutaPublica() {
+    return publicPaths.includes(window.location.pathname);
 }
 
-// Función para poblar el nombre y correo en la esquina superior izquierda/derecha
-// --- 1. FUNCIÓN PARA CARGAR EL PERFIL ---
-async function cargarDatosPerfil(token) {
+// --- 1. FUNCIÓN PARA CARGAR EL PERFIL (USA COOKIE HTTONLY VÍA AUTHFETCH) ---
+async function cargarDatosPerfil() {
     try {
-        const res = await fetch('/api/profile', {
-            method: 'GET',
-            headers: {
-                'Authorization': `Bearer ${token}` // El token viaja al endpoint protegido de Go
-            }
+        const res = await authFetch('/api/profile', {
+            method: 'GET'
         });
+
+        if (res.status === 401) {
+            clearTokens();
+            if (!esRutaPublica()) {
+                window.location.href = '/login';
+            }
+            return;
+        }
 
         const data = await res.json();
 
-        if (res.ok) {
-            // Rellenamos los elementos de la topbar (asegúrate de que existan en el HTML)
+        if (res.ok && data.data) {
             const userNameEl = document.getElementById('userName');
             const userEmailEl = document.getElementById('userEmail');
 
             if (userNameEl) userNameEl.textContent = data.data.nombre || 'Usuario';
             if (userEmailEl) userEmailEl.textContent = data.data.correo || '';
-        } else {
-            // Si el token expiró o es inválido, limpiamos y mandamos al login
-            localStorage.clear();
-            window.location.href = '/login';
         }
     } catch (err) {
         console.error('Error al obtener perfil', err);
@@ -47,26 +37,10 @@ async function cargarDatosPerfil(token) {
 
 // --- 2. DISPARADOR AUTOMÁTICO AL CARGAR CUALQUIER PÁGINA ---
 document.addEventListener('DOMContentLoaded', () => {
-    const token = localStorage.getItem('access_token');
-    const publicPaths = ['/login', '/register', '/reset-password', '/update-password'];    
-    
-    // Si estamos en una página protegida y no hay token, fuera al login
-    if (!token && !publicPaths.includes(window.location.pathname)) {
-        window.location.href = '/login';
-        return;
-    }
-
-    // Si hay token, cargamos los datos del perfil automáticamente en la topbar
-    if (token) {
-        cargarDatosPerfil(token);
+    if (!esRutaPublica()) {
+        cargarDatosPerfil();
     }
 });
-
-
-
-// dashboard FIN
-
-// siderbar
 
 // --- CONTROL DEL SIDEBAR COLAPSIBLE ---
 const sidebarToggle = document.getElementById('sidebarToggle');
@@ -85,31 +59,25 @@ dropdownToggles.forEach(toggle => {
     toggle.addEventListener('click', (e) => {
         e.preventDefault();
         const parentLi = toggle.parentElement;
-        
-        // Alterna la clase 'open' para expandir/contraer el submenú
         parentLi.classList.toggle('open');
     });
 });
 
-// siderbar fin
-
-//luego de crear usuario, en actualizar password, el usuario no volverá al colocar su correo de forma manual
+// Luego de crear usuario, en actualizar password, el usuario no volverá a escribir su correo manualmente
 const firstEmailInput = document.getElementById('firstEmail');
 const savedEmail = sessionStorage.getItem('first_login_email');
 
 if (firstEmailInput && savedEmail) {
     firstEmailInput.value = savedEmail;
-    firstEmailInput.readOnly = true; 
+    firstEmailInput.readOnly = true;
 }
-
-//
 
 document.addEventListener('DOMContentLoaded', () => {
     const loginForm = document.getElementById('loginForm');
     const btnLogout = document.getElementById('btnLogout');
     const profileData = document.getElementById('profileData');
 
-    // lógica para el login
+    // Lógica para el login
     if (loginForm) {
         loginForm.addEventListener('submit', async (e) => {
             e.preventDefault();
@@ -122,6 +90,7 @@ document.addEventListener('DOMContentLoaded', () => {
             try {
                 const res = await fetch('/api/login', {
                     method: 'POST',
+                    credentials: 'same-origin',
                     headers: { 'Content-Type': 'application/json' },
                     body: JSON.stringify({ correo, clave })
                 });
@@ -129,18 +98,17 @@ document.addEventListener('DOMContentLoaded', () => {
                 const data = await res.json();
 
                 if (res.ok) {
-                    // pedir configurar password cuando es la primera vez que ingresa
+                    // Pedir configurar password cuando es la primera vez que ingresa
                     if (data.data && data.data.requires_password_setup) {
                         sessionStorage.setItem('first_login_email', data.data.correo);
                         window.location.href = '/update-password';
-                        return; // Detiene la ejecución para no guardar tokens ni ir a /profile
+                        return;
                     }
 
-                    // flujo normal cuando ya tiene contraseña configurada
-                    setTokens(data.data.access_token, data.data.refresh_token);
+                    // Flujo normal: el backend ya guardó la cookie HttpOnly
                     window.location.href = '/dashboard';
                 } else {
-                    errorMsg.textContent = data.error || 'Credenciales inválidas';
+                    errorMsg.textContent = data.error || data.err || 'Credenciales inválidas';
                 }
             } catch (err) {
                 errorMsg.textContent = 'Error de conexión con el servidor';
@@ -148,24 +116,25 @@ document.addEventListener('DOMContentLoaded', () => {
         });
     }
 
-    // vista del profile
+    // Vista del profile
     if (profileData) {
         loadProfile();
     }
 
-    // logout
+    // Logout
     if (btnLogout) {
         btnLogout.addEventListener('click', async () => {
-            const refreshToken = getRefreshToken();
-            if (refreshToken) {
-                await authFetch('/logout', {
+            try {
+                await authFetch('/api/logout', {
                     method: 'POST',
-                    headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({ refresh_token: refreshToken })
+                    headers: { 'Content-Type': 'application/json' }
                 });
+            } catch (err) {
+                console.error('Error al cerrar sesión:', err);
+            } finally {
+                clearTokens();
+                window.location.href = '/login';
             }
-            clearTokens();
-            window.location.href = '/login';
         });
     }
 });
@@ -174,6 +143,7 @@ async function loadProfile() {
     const profileData = document.getElementById('profileData');
     try {
         const res = await authFetch('/api/profile');
+        if (res.status === 401) return;
         if (res.ok) {
             const data = await res.json();
             const p = data.data;
@@ -187,7 +157,7 @@ async function loadProfile() {
     }
 }
 
-// Para el registro de usuarios
+// --- REGISTRO DE USUARIOS ---
 const registerForm = document.getElementById('registerForm');
 
 if (registerForm) {
@@ -199,7 +169,7 @@ if (registerForm) {
         const regMsg = document.getElementById('regMsg');
 
         regMsg.textContent = '';
-        regMsg.style.color = '#d9534f'; // Color rojo predeterminado para errores
+        regMsg.style.color = '#d9534f';
 
         try {
             const res = await fetch('/api/CreateUsers', {
@@ -214,11 +184,9 @@ if (registerForm) {
             const data = await res.json();
 
             if (res.ok) {
-                // Mensaje de éxito
-                regMsg.style.color = '#28a745'; // Verde
+                regMsg.style.color = '#28a745';
                 regMsg.textContent = 'Usuario registrado exitosamente. Redirigiendo al login...';
 
-                // Redirigir al inicio de sesión tras 2 segundos
                 setTimeout(() => {
                     window.location.href = '/login';
                 }, 2000);
@@ -231,7 +199,7 @@ if (registerForm) {
     });
 }
 
-// primer inicio de sesión
+// --- PRIMER INICIO DE SESIÓN (ACTUALIZAR PASSWORD) ---
 const firstLoginForm = document.getElementById('firstLoginForm');
 
 if (firstLoginForm) {
@@ -244,9 +212,8 @@ if (firstLoginForm) {
         const msgElement = document.getElementById('firstLoginMsg');
 
         msgElement.textContent = '';
-        msgElement.style.color = '#d9534f'; // Rojo para errores
+        msgElement.style.color = '#d9534f';
 
-        // Validación preventiva en cliente
         if (password !== confirmPassword) {
             msgElement.textContent = 'Las contraseñas no coinciden';
             return;
@@ -266,7 +233,8 @@ if (firstLoginForm) {
             const data = await res.json();
 
             if (res.ok) {
-                msgElement.style.color = '#28a745'; // Verde
+                sessionStorage.removeItem('first_login_email');
+                msgElement.style.color = '#28a745';
                 msgElement.textContent = 'Contraseña establecida exitosamente. Redirigiendo al login...';
 
                 setTimeout(() => {
@@ -281,10 +249,11 @@ if (firstLoginForm) {
     });
 }
 
-// para el reseteo de password
+// --- RESETEO DE PASSWORD ---
 const resetPasswordForm = document.getElementById('resetPasswordForm');
-if(resetPasswordForm) {
-    resetPasswordForm.addEventListener('submit', async (e) =>{
+
+if (resetPasswordForm) {
+    resetPasswordForm.addEventListener('submit', async (e) => {
         e.preventDefault();
 
         const documentNumber = document.getElementById('documentNumber').value.trim();
@@ -292,12 +261,11 @@ if(resetPasswordForm) {
         const newPassword = document.getElementById('newPassword').value;
         const newConfirmPassword = document.getElementById('newConfirmPassword').value;
 
-        const msgElement = document.getElementById('resetMsg')
+        const msgElement = document.getElementById('resetMsg');
         msgElement.textContent = '';
-        msgElement.style.color = '#d9534f'; // rojo para errores
+        msgElement.style.color = '#d9534f';
 
-        // validacion previa en cliente
-        if (newPassword != newConfirmPassword) {
+        if (newPassword !== newConfirmPassword) {
             msgElement.textContent = 'Las contraseñas no coinciden';
             return;
         }
@@ -317,8 +285,8 @@ if(resetPasswordForm) {
             const data = await res.json();
 
             if (res.ok) {
-                msgElement.style.color = '#28a745'
-                msgElement.textContent = 'Constraseña reestablecida con éxito. Redirigiendo al login...';
+                msgElement.style.color = '#28a745';
+                msgElement.textContent = 'Contraseña reestablecida con éxito. Redirigiendo al login...';
 
                 setTimeout(() => {
                     window.location.href = '/login';
@@ -327,7 +295,7 @@ if(resetPasswordForm) {
                 msgElement.textContent = data.error || data.err || 'Error al actualizar contraseña';
             }
         } catch (err) {
-            msgElement.textContent = 'Error de conexión con el servidor'
+            msgElement.textContent = 'Error de conexión con el servidor';
         }
     });
 }
@@ -342,15 +310,13 @@ if (esReporteVertical || esBusquedaEspecifica) {
     const selectPd = document.getElementById('selectPd');
     const selectEstablecimiento = document.getElementById('selectEstablecimiento');
     const selectCursoVida = document.getElementById('selectCursoVida');
-    const token = localStorage.getItem('access_token');
 
     // 1. Cargar Redes al iniciar la página
     async function cargarRedes() {
         if (!selectRed) return;
         try {
-            const res = await fetch('/api/reportes/redes', {
-                headers: { 'Authorization': `Bearer ${token}` }
-            });
+            const res = await authFetch('/api/reportes/redes');
+            if (res.status === 401) return;
             const json = await res.json();
             if (res.ok && Array.isArray(json.data)) {
                 json.data.forEach(red => {
@@ -380,9 +346,8 @@ if (esReporteVertical || esBusquedaEspecifica) {
             if (!redVal) return;
 
             try {
-                const res = await fetch(`/api/reportes/microredes?red=${encodeURIComponent(redVal)}`, {
-                    headers: { 'Authorization': `Bearer ${token}` }
-                });
+                const res = await authFetch(`/api/reportes/microredes?red=${encodeURIComponent(redVal)}`);
+                if (res.status === 401) return;
                 const json = await res.json();
                 if (res.ok && Array.isArray(json.data)) {
                     json.data.forEach(mr => {
@@ -412,9 +377,8 @@ if (esReporteVertical || esBusquedaEspecifica) {
             if (!mrVal) return;
 
             try {
-                const res = await fetch(`/api/reportes/pd-digitacion?red=${encodeURIComponent(redVal)}&microred=${encodeURIComponent(mrVal)}`, {
-                    headers: { 'Authorization': `Bearer ${token}` }
-                });
+                const res = await authFetch(`/api/reportes/pd-digitacion?red=${encodeURIComponent(redVal)}&microred=${encodeURIComponent(mrVal)}`);
+                if (res.status === 401) return;
                 const json = await res.json();
                 if (res.ok && Array.isArray(json.data)) {
                     json.data.forEach(pd => {
@@ -443,9 +407,8 @@ if (esReporteVertical || esBusquedaEspecifica) {
             if (!pdVal) return;
 
             try {
-                const res = await fetch(`/api/reportes/establecimientos?red=${encodeURIComponent(redVal)}&microred=${encodeURIComponent(mrVal)}&pd_digitacion=${encodeURIComponent(pdVal)}`, {
-                    headers: { 'Authorization': `Bearer ${token}` }
-                });
+                const res = await authFetch(`/api/reportes/establecimientos?red=${encodeURIComponent(redVal)}&microred=${encodeURIComponent(mrVal)}&pd_digitacion=${encodeURIComponent(pdVal)}`);
+                if (res.status === 401) return;
                 const json = await res.json();
                 if (res.ok && Array.isArray(json.data)) {
                     json.data.forEach(est => {
@@ -466,9 +429,8 @@ if (esReporteVertical || esBusquedaEspecifica) {
         if (!selectCursoVida) return;
 
         try {
-            const res = await fetch('/api/reportes/curso-vida', {
-                headers: { 'Authorization': `Bearer ${token}` }
-            });
+            const res = await authFetch('/api/reportes/curso-vida');
+            if (res.status === 401) return;
             const json = await res.json();
 
             if (res.ok) {
@@ -586,25 +548,19 @@ async function realizarBusqueda(page = 1) {
     resultsBody.innerHTML = `<tr><td colspan="33" class="text-center">Buscando registros...</td></tr>`;
 
     try {
-        const token = localStorage.getItem('access_token');
-        if (!token) {
-            alert("Tu sesión ha expirado. Por favor, inicia sesión nuevamente.");
-            window.location.href = '/login';
-            return;
-        }
-
         const endpointBuscar = esBusquedaEspecifica
             ? `/api/buscaespecifica?page=${currentPage}&limit=${limit}`
             : `/api/buscar?page=${currentPage}&limit=${limit}`;
 
-        const res = await fetch(endpointBuscar, {
+        const res = await authFetch(endpointBuscar, {
             method: 'POST',
             headers: {
-                'Content-Type': 'application/json',
-                'Authorization': `Bearer ${token}`
+                'Content-Type': 'application/json'
             },
             body: JSON.stringify(payload)
         });
+
+        if (res.status === 401) return;
 
         const json = await res.json();
         console.log(">>> RESPUESTA DEL SERVIDOR:", json);
@@ -682,13 +638,6 @@ if (btnReset && filterForm) {
 if (btnExportar) {
     btnExportar.addEventListener('click', async () => {
         const payload = construirPayload();
-        const token = localStorage.getItem('access_token');
-
-        if (!token) {
-            alert("Tu sesión ha expirado.");
-            window.location.href = '/login';
-            return;
-        }
 
         btnExportar.textContent = "Generando Excel...";
         btnExportar.disabled = true;
@@ -698,14 +647,15 @@ if (btnExportar) {
                 ? '/api/reportes/exportarbusca'
                 : '/api/reportes/exportar';
 
-            const res = await fetch(endpointExportar, {
+            const res = await authFetch(endpointExportar, {
                 method: 'POST',
                 headers: {
-                    'Content-Type': 'application/json',
-                    'Authorization': `Bearer ${token}`
+                    'Content-Type': 'application/json'
                 },
                 body: JSON.stringify(payload)
             });
+
+            if (res.status === 401) return;
 
             if (!res.ok) {
                 throw new Error("Error al generar el archivo Excel");

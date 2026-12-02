@@ -191,6 +191,10 @@ func makeResetPasswordEndpoint(s Service) Controller {
 	}
 }
 
+func isHTTPS(r *http.Request) bool {
+	return r.TLS != nil || r.Header.Get("X-Forwarded-Proto") == "https"
+}
+
 func makeLoginEndpoint(s Service) Controller {
 	return func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
@@ -220,12 +224,6 @@ func makeLoginEndpoint(s Service) Controller {
 			return
 		}
 
-		// if req.Password == "" {
-		// 	w.WriteHeader(http.StatusBadRequest)
-		// 	json.NewEncoder(w).Encode(&Response{Status: 400, Err: "password is required"})
-		// 	return
-		// }
-
 		token, isFirstLogin, err := s.Login(req.Email, req.Password)
 		if err != nil {
 			w.WriteHeader(http.StatusUnauthorized)
@@ -246,11 +244,36 @@ func makeLoginEndpoint(s Service) Controller {
 			return
 		}
 
+		secure := isHTTPS(r)
+		// cookie de acceso, solo si la conexión es segura (https)
+		http.SetCookie(w, &http.Cookie{
+			Name:     "access_token",
+			Value:    token.AccessToken,
+			Path:     "/",
+			MaxAge:   8 * 3600,
+			HttpOnly: true,
+			Secure:   secure,
+			SameSite: http.SameSiteStrictMode,
+		})
+
+		// si usas refresh token, también guárdalo en cookie HttpOnly
+		if token.RefreshToken != "" {
+			http.SetCookie(w, &http.Cookie{
+				Name:     "refresh_token",
+				Value:    token.RefreshToken,
+				Path:     "/",
+				MaxAge:   7 * 24 * 3600, // ajusta según la vigencia de tu refresh token
+				HttpOnly: true,
+				Secure:   secure,
+				SameSite: http.SameSiteStrictMode,
+			})
+		}
+
 		// inicio regular
 		w.WriteHeader(http.StatusOK)
 		json.NewEncoder(w).Encode(&Response{Status: 200, Data: domain.LoginResponse{
-			AccessToken:           token.AccessToken,
-			RefreshToken:          token.RefreshToken,
+			//AccessToken:           token.AccessToken,
+			//RefreshToken:          token.RefreshToken,
 			RequiresPasswordSetup: false,
 		}})
 	}
@@ -283,28 +306,57 @@ func makeRefreshTokenEndpoint(s Service) Controller {
 	return func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 
-		var req domain.RefreshRequest
-		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-			w.WriteHeader(http.StatusBadRequest)
-			json.NewEncoder(w).Encode(&Response{Status: 400, Err: "invalid request format"})
+		var refreshToken string
+		if cookie, err := r.Cookie("refresh_token"); err == nil && cookie.Value != "" {
+			refreshToken = cookie.Value
+		} else {
+			var req domain.RefreshRequest
+			if err := json.NewDecoder(r.Body).Decode(&req); err == nil {
+				refreshToken = req.RefreshToken
+			}
+		}
+
+		if refreshToken == "" {
+			w.WriteHeader(http.StatusUnauthorized)
+			json.NewEncoder(w).Encode(&Response{Status: 401, Err: "refresh_token is required"})
 			return
 		}
 
-		if req.RefreshToken == "" {
-			w.WriteHeader(http.StatusBadRequest)
-			json.NewEncoder(w).Encode(&Response{Status: 400, Err: "refresh_token is required"})
-			return
-		}
-
-		tokenResp, err := s.RefreshToken(req.RefreshToken)
+		tokenResp, err := s.RefreshToken(refreshToken)
 		if err != nil {
 			w.WriteHeader(http.StatusUnauthorized)
 			json.NewEncoder(w).Encode(&Response{Status: 401, Err: err.Error()})
 			return
 		}
 
+		secure := isHTTPS(r)
+
+		if tokenResp.AccessToken != "" {
+			http.SetCookie(w, &http.Cookie{
+				Name:     "access_token",
+				Value:    tokenResp.AccessToken,
+				Path:     "/",
+				MaxAge:   8 * 3600,
+				HttpOnly: true,
+				Secure:   secure,
+				SameSite: http.SameSiteStrictMode,
+			})
+		}
+
+		if tokenResp.RefreshToken != "" {
+			http.SetCookie(w, &http.Cookie{
+				Name:     "refresh_token",
+				Value:    tokenResp.RefreshToken,
+				Path:     "/",
+				MaxAge:   7 * 24 * 3600,
+				HttpOnly: true,
+				Secure:   secure,
+				SameSite: http.SameSiteStrictMode,
+			})
+		}
+
 		w.WriteHeader(http.StatusOK)
-		json.NewEncoder(w).Encode(&Response{Status: 200, Data: tokenResp})
+		json.NewEncoder(w).Encode(&Response{Status: 200, Data: "token refreshed"})
 	}
 }
 
@@ -312,18 +364,50 @@ func makeLogoutEndpoint(s Service) Controller {
 	return func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 
-		var req domain.RefreshRequest
-		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-			w.WriteHeader(http.StatusBadRequest)
-			json.NewEncoder(w).Encode(&Response{Status: 400, Err: "invalid request format"})
-			return
+		var refreshToken string
+		if cookie, err := r.Cookie("refresh_token"); err == nil && cookie.Value != "" {
+			refreshToken = cookie.Value
 		}
 
-		if err := s.Logout(req.RefreshToken); err != nil {
-			w.WriteHeader(http.StatusBadRequest)
-			json.NewEncoder(w).Encode(&Response{Status: 400, Err: err.Error()})
-			return
+		// Si el cuerpo no está vacío, intentamos leer refresh_token de ahí también
+		if r.Body != nil {
+			var req domain.RefreshRequest
+			if err := json.NewDecoder(r.Body).Decode(&req); err == nil && req.RefreshToken != "" {
+				refreshToken = req.RefreshToken
+			}
 		}
+
+		if refreshToken != "" {
+			if err := s.Logout(refreshToken); err != nil {
+				w.WriteHeader(http.StatusBadRequest)
+				json.NewEncoder(w).Encode(&Response{Status: 400, Err: err.Error()})
+				return
+			}
+		}
+
+		secure := isHTTPS(r)
+
+		// Borrar cookie de acceso
+		http.SetCookie(w, &http.Cookie{
+			Name:     "access_token",
+			Value:    "",
+			Path:     "/",
+			MaxAge:   -1,
+			HttpOnly: true,
+			Secure:   secure,
+			SameSite: http.SameSiteStrictMode,
+		})
+
+		// Borrar cookie de refresh
+		http.SetCookie(w, &http.Cookie{
+			Name:     "refresh_token",
+			Value:    "",
+			Path:     "/",
+			MaxAge:   -1,
+			HttpOnly: true,
+			Secure:   secure,
+			SameSite: http.SameSiteStrictMode,
+		})
 
 		w.WriteHeader(http.StatusOK)
 		json.NewEncoder(w).Encode(&Response{Status: 200, Data: "session closed successfully"})
