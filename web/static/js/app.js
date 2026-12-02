@@ -48,9 +48,10 @@ async function cargarDatosPerfil(token) {
 // --- 2. DISPARADOR AUTOMÁTICO AL CARGAR CUALQUIER PÁGINA ---
 document.addEventListener('DOMContentLoaded', () => {
     const token = localStorage.getItem('access_token');
+    const publicPaths = ['/login', '/register', '/reset-password', '/update-password'];    
     
     // Si estamos en una página protegida y no hay token, fuera al login
-    if (!token && window.location.pathname !== '/login' && window.location.pathname !== '/register') {
+    if (!token && !publicPaths.includes(window.location.pathname)) {
         window.location.href = '/login';
         return;
     }
