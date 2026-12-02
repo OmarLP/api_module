@@ -8,6 +8,7 @@ import (
 	"log"
 	"net/http"
 	"os"
+	"strings"
 	"time"
 
 	"github.com/OmarLP/api_module/internal/middleware"
@@ -117,13 +118,16 @@ func main() {
 
 	port := os.Getenv("PORT")
 	if port == "" {
-		port = ":8080"
+		port = "8080"
 	}
 
-	address := "" + port
-	fmt.Printf("Server is running on http://localhost%s\n", address)
+	if !strings.HasPrefix(port, ":") {
+		port = ":" + port
+	}
 
-	log.Fatal(http.ListenAndServe(address, nil))
+	log.Printf("Server is running on http://0.0.0.0%s", port)
+
+	log.Fatal(http.ListenAndServe(port, nil))
 
 }
 
