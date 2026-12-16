@@ -435,6 +435,15 @@ body {
 
 .text-center { text-align: center; color: #6b7280; }
 
+.tabla-protegida,
+.tabla-protegida th,
+.tabla-protegida td {
+    -webkit-user-select: none;
+    -moz-user-select: none;
+    -ms-user-select: none;
+    user-select: none;
+}
+
 /* Pinta las filas pares (2, 4, 6...) */
 tbody tr:nth-child(even) {
   background-color: #f2f2f2;

@@ -467,6 +467,20 @@ const btnExportar = document.getElementById('btnExportar');
 let currentPage = 1;
 const limit = esBusquedaEspecifica ? 22 : 10;
 
+// para bloquear la copia y el menu contextual en la tabla de resultados
+const tablaResultados = resultsBody ? resultsBody.closest('table') : null;
+
+if (tablaResultados) {
+    tablaResultados.addEventListener('copy', (e) => {
+        e.preventDefault();
+    });
+
+    tablaResultados.addEventListener('contextmenu', (e) => {
+        e.preventDefault();
+    });
+}
+
+
 function construirPayload() {
     const basePayload = {
         anio_p: parseInt(document.getElementById('inputAnio')?.value, 10) || 0,
@@ -494,7 +508,7 @@ function construirPayload() {
         curso_vida_p: document.getElementById('selectCursoVida')?.value || ""
     };
 }
-
+//<td>${item.documento || ''}</td>
 function renderizarFilas(registros) {
     resultsBody.innerHTML = '';
 
@@ -511,7 +525,6 @@ function renderizarFilas(registros) {
             <td>${item.codigo_unico || ''}</td>
             <td>${item.nombre_establecimiento || ''}</td>
             <td>${item.id_paciente || ''}</td>
-            <td>${item.documento || ''}</td>
             <td>${item.nombre_paciente || ''}</td>
             <td>${item.genero || ''}</td>
             <td>${item.id_condicion_establecimiento || ''}</td>
@@ -545,7 +558,7 @@ async function realizarBusqueda(page = 1) {
 
     console.log(">>> PAYLOAD ENVIADO A GO (Pág " + currentPage + "):", JSON.stringify(payload, null, 2));
 
-    resultsBody.innerHTML = `<tr><td colspan="33" class="text-center">Buscando registros...</td></tr>`;
+    resultsBody.innerHTML = `<tr><td colspan="32" class="text-center">Buscando registros...</td></tr>`;
 
     try {
         const endpointBuscar = esBusquedaEspecifica
@@ -569,7 +582,7 @@ async function realizarBusqueda(page = 1) {
             const registros = json.data || [];
 
             if (!Array.isArray(registros) || registros.length === 0) {
-                resultsBody.innerHTML = `<tr><td colspan="33" class="text-center">No se encontraron registros con los filtros seleccionados.</td></tr>`;
+                resultsBody.innerHTML = `<tr><td colspan="32" class="text-center">No se encontraron registros con los filtros seleccionados.</td></tr>`;
                 if (pageInfo) pageInfo.textContent = `Página 0 de 0`;
                 if (btnPrev) btnPrev.disabled = true;
                 if (btnNext) btnNext.disabled = true;
@@ -584,11 +597,11 @@ async function realizarBusqueda(page = 1) {
             if (btnNext) btnNext.disabled = meta.page >= meta.page_count;
         } else {
             console.error('Error del servidor:', json);
-            resultsBody.innerHTML = `<tr><td colspan="33" class="text-center" style="color: red;">Error en la respuesta del servidor.</td></tr>`;
+            resultsBody.innerHTML = `<tr><td colspan="32" class="text-center" style="color: red;">Error en la respuesta del servidor.</td></tr>`;
         }
     } catch (err) {
         console.error('Error de red en la búsqueda:', err);
-        resultsBody.innerHTML = `<tr><td colspan="33" class="text-center" style="color: red;">Error de conexión con el servidor.</td></tr>`;
+        resultsBody.innerHTML = `<tr><td colspan="32" class="text-center" style="color: red;">Error de conexión con el servidor.</td></tr>`;
     }
 }
 
