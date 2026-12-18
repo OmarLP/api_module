@@ -132,7 +132,7 @@ func main() {
 		port = ":" + port
 	}
 
-	log.Printf("Server is running on http://0.0.0.0%s", port)
+	log.Printf("Server is running on http://127.0.0.1%s", port)
 
 	log.Fatal(http.ListenAndServe(port, nil))
 

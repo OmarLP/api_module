@@ -2,6 +2,7 @@ package syncmetadata
 
 import (
 	"encoding/json"
+	"fmt"
 	"net/http"
 )
 
@@ -35,6 +36,8 @@ func makeGetSyncMetadataEndpoint(s Service) Controller {
 			json.NewEncoder(w).Encode(&Response{Status: 500, Err: "internal server error"})
 			return
 		}
+
+		fmt.Printf("Última actualización de la tabla %s: %v\n", *actualizacion.Tabla, actualizacion.UltimaActualizacion)
 
 		w.WriteHeader(http.StatusOK)
 		json.NewEncoder(w).Encode(&Response{Status: 200, Data: actualizacion})

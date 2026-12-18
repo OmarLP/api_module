@@ -39,6 +39,7 @@ async function cargarDatosPerfil() {
 document.addEventListener('DOMContentLoaded', () => {
     if (!esRutaPublica()) {
         cargarDatosPerfil();
+        cargarUltimaActualizacion();
     }
 });
 
@@ -694,17 +695,53 @@ if (btnExportar) {
     });
 }
  // para fecha de actualización de la base de datos en el dashboard
- async function cargarUltimaActualizacion() {
+async function cargarUltimaActualizacion() {
+    const el = document.getElementById('lastUpdate');
+    if (!el) return;
+
     try {
         const res = await authFetch('/api/sync-metadata', {
             method: 'GET'
         });
+
         if (res.status === 401) {
             return;
         }
+
         const data = await res.json();
-        document.getElementById('lastUpdate').textContent = data.ultima_actualizacion;
+        if (!res.ok || !data?.data) {
+            el.textContent = 'Actualización: no disponible';
+            return;
+        }
+
+        const registro = Array.isArray(data.data) ? data.data[0] : data.data;
+        const fechaRaw = registro?.ultima_actualizacion;
+
+        if (!fechaRaw) {
+            el.textContent = 'Actualización: sin registro';
+            return;
+        }
+
+        const fecha = new Date(fechaRaw);
+        if (Number.isNaN(fecha.getTime())) {
+            el.textContent = `Actualización: ${fechaRaw}`;
+            return;
+        }
+
+        const formateada = new Intl.DateTimeFormat('es-PE', {
+            timeZone: 'America/Lima',
+            day: '2-digit',
+            month: '2-digit',
+            year: 'numeric',
+            hour: '2-digit',
+            minute: '2-digit',
+            second: '2-digit',
+            hour12: false
+        }).format(fecha);
+
+        el.textContent = `Actualización: ${formateada}`;
     } catch (err) {
         console.error('Error al obtener la última actualización:', err);
+        el.textContent = 'Actualización: error al cargar';
     }
- }
+}

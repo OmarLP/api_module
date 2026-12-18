@@ -278,6 +278,11 @@ body {
     color: #0e0e0e;
 }
 
+.lastUpdate {
+    font-weight: bold;
+    font-size: 0.8rem;
+}
+
 /* Content Area */
 .content-area {
     padding: 2rem;
