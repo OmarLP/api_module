@@ -693,3 +693,18 @@ if (btnExportar) {
         }
     });
 }
+ // para fecha de actualización de la base de datos en el dashboard
+ async function cargarUltimaActualizacion() {
+    try {
+        const res = await authFetch('/api/sync-metadata', {
+            method: 'GET'
+        });
+        if (res.status === 401) {
+            return;
+        }
+        const data = await res.json();
+        document.getElementById('lastUpdate').textContent = data.ultima_actualizacion;
+    } catch (err) {
+        console.error('Error al obtener la última actualización:', err);
+    }
+ }

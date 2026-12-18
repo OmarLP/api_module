@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/OmarLP/api_module/internal/middleware"
+	"github.com/OmarLP/api_module/internal/syncmetadata"
 	"github.com/OmarLP/api_module/internal/user"
 	"github.com/OmarLP/api_module/internal/verticalreport"
 	"github.com/OmarLP/api_module/pkg/authorization"
@@ -112,6 +113,12 @@ func main() {
 	http.HandleFunc("GET /api/reportes/pd-digitacion", middleware.AuthMiddleware(http.HandlerFunc(verticalreportEndpoint.GetPdDigitaciones)))
 	http.HandleFunc("GET /api/reportes/establecimientos", middleware.AuthMiddleware(http.HandlerFunc(verticalreportEndpoint.GetEstablecimientos)))
 	http.HandleFunc("GET /api/reportes/curso-vida", middleware.AuthMiddleware(http.HandlerFunc(verticalreportEndpoint.GetCursoVida)))
+
+	// ruta para sync_metadata
+	syncMetadataRepo := syncmetadata.NewRepository(l, db)
+	syncMetadataService := syncmetadata.NewService(l, syncMetadataRepo)
+	syncMetadataEndpoint := syncmetadata.MakeEndpoints(syncMetadataService)
+	http.HandleFunc("GET /api/sync-metadata", middleware.AuthMiddleware(http.HandlerFunc(syncMetadataEndpoint.GetSyncMetadata)))
 
 	// puedo mostrar un mensaje de conección exitosa con el nombre de la base de datos
 	fmt.Printf("Conected to database: %v - %s\n", db, db.Migrator().CurrentDatabase())
